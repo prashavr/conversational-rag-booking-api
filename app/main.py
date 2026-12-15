@@ -1,17 +1,22 @@
 
 from fastapi import FastAPI
 
+from app.core.config import settings
+
+
 app = FastAPI(
-    title="Conversational RAG & Interview Booking API",
+    title=settings.APP_NAME,
     description="An API for document-based conversations and interview scheduling.",
-    version="1.0.0"
+    version="1.0.0",
+    debug=settings.DEBUG
 )
 
 
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to the Conversational RAG & Interview Booking API"
+        "message": "Welcome to the Conversational RAG & Interview Booking API",
+        "app_name": settings.APP_NAME
     }
 
 

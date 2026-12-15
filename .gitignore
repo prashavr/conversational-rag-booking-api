@@ -1,11 +1,15 @@
 # Python
 __pycache__/
 *.py[cod]
+
+#Virtual Environment
 .venv/
 venv/
 
 # Environment variables
 .env
+.env.*
+!.env.example
 
 # Database
 *.db
