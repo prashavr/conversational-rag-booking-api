@@ -1,0 +1,15 @@
+
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic-settings
+python-dotenv
+pypdf
+openai
+qdrant-client
+redis
+sqlalchemy
+pytest
+httpx
+sentence-transformers
+numpy
