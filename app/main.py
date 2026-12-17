@@ -2,6 +2,7 @@
 from fastapi import FastAPI
 
 from app.core.config import settings
+from app.routers import documents
 
 
 app = FastAPI(
@@ -10,6 +11,9 @@ app = FastAPI(
     version="1.0.0",
     debug=settings.DEBUG
 )
+
+
+app.include_router(documents.router)
 
 
 @app.get("/")

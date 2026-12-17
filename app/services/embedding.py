@@ -17,8 +17,23 @@ def get_embedding_model():
     )
 
 
+
 def encode_texts(texts: list[str]) -> list[list[float]]:
     model = get_embedding_model()
+
+    for index, text in enumerate(texts):
+        token_ids = model.tokenizer.encode(
+            text,
+            add_special_tokens=True,
+            truncation=False
+        )
+
+        if len(token_ids) > model.max_seq_length:
+            raise ValueError(
+                f"Text at index {index} exceeds the model's "
+                f"maximum sequence length of "
+                f"{model.max_seq_length} tokens."
+            )
 
     embeddings = model.encode(
         texts,
@@ -26,6 +41,7 @@ def encode_texts(texts: list[str]) -> list[list[float]]:
     )
 
     return embeddings.tolist()
+
 
 
 async def generate_embeddings(

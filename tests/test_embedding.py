@@ -1,4 +1,4 @@
-
+import pytest
 import asyncio
 from unittest.mock import MagicMock
 
@@ -16,6 +16,8 @@ def test_empty_input():
 
 def test_generate_embeddings_success(monkeypatch):
     mock_model = MagicMock()
+    mock_model.max_seq_length = 256
+    mock_model.tokenizer.encode.return_value = [101, 2000, 102]
 
     mock_model.encode.return_value = np.array([
         [0.1] * 384,
@@ -46,3 +48,27 @@ def test_generate_embeddings_success(monkeypatch):
 
 def test_embedding_dimension():
     assert embedding.EMBEDDING_DIMENSION == 384
+
+
+def test_oversized_embedding_input(monkeypatch):
+    mock_model = MagicMock()
+
+    mock_model.max_seq_length = 256
+    mock_model.tokenizer.encode.return_value = [1] * 300
+
+    monkeypatch.setattr(
+        embedding,
+        "get_embedding_model",
+        lambda: mock_model
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="exceeds the model's maximum sequence length"
+    ):
+        asyncio.run(
+            embedding.generate_embeddings(["Long text"])
+        )
+
+    mock_model.encode.assert_not_called()
+

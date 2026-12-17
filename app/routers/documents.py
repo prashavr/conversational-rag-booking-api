@@ -1,9 +1,18 @@
 
+import asyncio
+import logging
 from io import BytesIO
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pypdf import PdfReader
-from app.services.chunking import chunk_text
+
+from app.services.ingestion import ingest_document
+from app.schemas.document import DocumentUploadResponse
+
+
+logger = logging.getLogger(__name__)
+
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 router = APIRouter(
     prefix="/documents",
@@ -11,15 +20,41 @@ router = APIRouter(
 )
 
 
-@router.post("/upload")
+def extract_document_text(
+    contents: bytes,
+    file_extension: str
+) -> str:
+
+    if file_extension == "txt":
+        return contents.decode("utf-8")
+
+    pdf = PdfReader(BytesIO(contents))
+
+    if pdf.is_encrypted:
+        raise HTTPException(
+            status_code=400,
+            detail="Encrypted PDF files are not supported."
+        )
+
+    return "\n".join(
+        page.extract_text() or ""
+        for page in pdf.pages
+    )
+
+
+@router.post(
+    "/upload",
+    response_model=DocumentUploadResponse
+)
 async def upload_document(
-    file: UploadFile = File(...),
-    chunk_size: int = 500,
-    overlap: int = 50,
-    strategy: str = "recursive"
+    file: UploadFile = File(...)
 ):
     filename = file.filename or ""
-    file_extension = filename.lower().rsplit(".", 1)[-1]
+
+    file_extension = (
+        filename.lower().rsplit(".", 1)[-1]
+        if "." in filename else ""
+    )
 
     if file_extension not in {"pdf", "txt"}:
         raise HTTPException(
@@ -27,7 +62,7 @@ async def upload_document(
             detail="Only PDF and TXT files are supported."
         )
 
-    contents = await file.read()
+    contents = await file.read(MAX_FILE_SIZE + 1)
 
     if not contents:
         raise HTTPException(
@@ -35,37 +70,28 @@ async def upload_document(
             detail="The uploaded file is empty."
         )
 
-    if len(contents) > 10 * 1024 * 1024:
+    if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=413,
             detail="File size must not exceed 10 MB."
         )
 
     try:
-        if file_extension == "txt":
-            extracted_text = contents.decode("utf-8")
-
-        else:
-            pdf = PdfReader(BytesIO(contents))
-
-            if pdf.is_encrypted:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Encrypted PDF files are not supported."
-                )
-
-            extracted_text = "\n".join(
-                page.extract_text() or ""
-                for page in pdf.pages
-            )
+        extracted_text = await asyncio.to_thread(
+            extract_document_text,
+            contents,
+            file_extension
+        )
 
     except UnicodeDecodeError:
         raise HTTPException(
             status_code=400,
             detail="The TXT file must use UTF-8 encoding."
         )
+
     except HTTPException:
         raise
+
     except Exception:
         raise HTTPException(
             status_code=400,
@@ -78,36 +104,23 @@ async def upload_document(
             detail="No readable text was found in the document."
         )
 
-    if chunk_size <= 0 or chunk_size > 5000:
-        raise HTTPException(
-            status_code=400,
-            detail="Chunk size must be between 1 and 5000."
+    try:
+        result = await ingest_document(
+            filename=filename,
+            text=extracted_text
         )
 
-    if overlap < 0 or overlap >= chunk_size:
-        raise HTTPException(
-            status_code=400,
-            detail="Overlap must be non-negative and smaller than chunk size."
-        )
+    except Exception:
+        logger.exception("Document ingestion failed.")
 
-    if strategy not in {"fixed", "recursive"}:
         raise HTTPException(
-            status_code=400,
-            detail="Strategy must be 'fixed' or 'recursive'."
+            status_code=500,
+            detail="Document ingestion failed."
         )
-
-    chunks = chunk_text(
-        extracted_text,
-        chunk_size=chunk_size,
-        overlap=overlap,
-        strategy=strategy
-    )    
 
     return {
-        "filename": filename,
+        **result,
         "file_type": file_extension,
         "character_count": len(extracted_text),
-        "chunk_count": len(chunks),
-        "chunking_strategy": strategy,
-        "chunks": chunks
+        "chunking_strategy": "token"
     }
