@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
 
     DATABASE_URL: str = "sqlite:///./interviews.db"
+    
+    OLLAMA_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3.1:8b"
+    OLLAMA_TIMEOUT: float = 120.0
 
     model_config = SettingsConfigDict(
         env_file=".env",
