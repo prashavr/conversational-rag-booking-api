@@ -1,8 +1,9 @@
+
 # Python
 __pycache__/
 *.py[cod]
 
-#Virtual Environment
+# Virtual environments
 .venv/
 venv/
 
@@ -11,8 +12,11 @@ venv/
 .env.*
 !.env.example
 
-# Database
+# SQLite database files
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 
 # IDE
 .vscode/
@@ -20,7 +24,12 @@ venv/
 # Testing
 .pytest_cache/
 .coverage
+htmlcov/
 
 # System
 .DS_Store
 Thumbs.db
+
+# Local manual testing documents
+/sample.txt
+/rag_test_document.txt

@@ -1,9 +1,11 @@
 
 from uuid import UUID
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.prompt import MAX_QUESTION_CHARS
+from app.schemas.interview import InterviewResponse
 
 
 class ChatRequest(BaseModel):
@@ -44,3 +46,9 @@ class ChatResponse(BaseModel):
     rewritten_question: str
     answer: str
     sources: list[ChatSource]
+
+    mode: Literal["rag", "booking"] = "rag"
+
+    booking_success: bool | None = None
+
+    booking: InterviewResponse | None = None

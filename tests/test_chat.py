@@ -352,3 +352,117 @@ def test_invalid_response_structure(mock_conversation):
     )
 
     assert response.status_code == 500
+
+def test_rag_response_fields(mock_conversation):
+
+    response = client.post(
+        "/chat",
+        json={"question": "What is FastAPI?"}
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["mode"] == "rag"
+    assert data["booking_success"] is None
+    assert data["booking"] is None
+
+
+def test_booking_mode_response(mock_conversation):
+
+    mock_conversation.return_value.update({
+        "question": "I want to book an interview",
+        "rewritten_question": (
+            "I want to book an interview"
+        ),
+        "answer": "What is your full name?",
+        "sources": [],
+        "mode": "booking",
+        "booking_success": None,
+        "booking": None
+    })
+
+    response = client.post(
+        "/chat",
+        json={
+            "question": "I want to book an interview"
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["mode"] == "booking"
+    assert data["sources"] == []
+    assert data["booking_success"] is None
+    assert data["booking"] is None
+
+
+def test_successful_booking_response(mock_conversation):
+
+    mock_conversation.return_value.update({
+        "question": "confirm",
+        "rewritten_question": "confirm",
+        "answer": "Interview successfully booked.",
+        "sources": [],
+        "mode": "booking",
+        "booking_success": True,
+        "booking": {
+            "id": 1,
+            "candidate_name": "Alex Smith",
+            "email": "alex@example.com",
+            "interview_date": "2030-01-07",
+            "interview_time": "11:00:00",
+            "status": "scheduled",
+            "created_at": "2026-12-17T10:00:00"
+        }
+    })
+
+    response = client.post(
+        "/chat",
+        json={
+            "question": "confirm",
+            "session_id": SESSION_ID
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["mode"] == "booking"
+    assert data["booking_success"] is True
+    assert data["booking"]["id"] == 1
+    assert data["booking"]["status"] == "scheduled"
+    assert data["sources"] == []
+
+
+def test_booking_conflict_response(mock_conversation):
+
+    mock_conversation.return_value.update({
+        "question": "confirm",
+        "rewritten_question": "confirm",
+        "answer": "Slot occupied. Try another time.",
+        "sources": [],
+        "mode": "booking",
+        "booking_success": False,
+        "booking": None
+    })
+
+    response = client.post(
+        "/chat",
+        json={
+            "question": "confirm",
+            "session_id": SESSION_ID
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["mode"] == "booking"
+    assert data["booking_success"] is False
+    assert data["booking"] is None

@@ -35,6 +35,8 @@ def mock_services(monkeypatch):
     )
 
     save = AsyncMock()
+    booking = AsyncMock(return_value=None)
+    finalize = AsyncMock()
 
     monkeypatch.setattr(
         conversation, "get_history", history
@@ -52,12 +54,27 @@ def mock_services(monkeypatch):
         conversation, "save_conversation", save
     )
 
+    monkeypatch.setattr(
+        conversation, "handle_booking_message", booking
+    )
+
+    monkeypatch.setattr(
+        conversation, "finalize_booking", finalize
+    )
+
     return {
         "history": history,
         "rewriter": rewriter,
         "rag": rag,
-        "save": save
+        "save": save,
+        "booking": booking,
+        "finalize": finalize
     }
+
+
+# ==========================================
+# Existing conversation tests
+# ==========================================
 
 
 def test_new_session(mock_services):
@@ -90,7 +107,6 @@ def test_existing_session(mock_services):
     )
 
     assert result["session_id"] == session_id
-
 
 
 def test_follow_up_question(mock_services):
@@ -156,7 +172,6 @@ def test_follow_up_question(mock_services):
     )
 
 
-
 def test_original_question_is_saved(mock_services):
 
     session_id = str(uuid4())
@@ -201,6 +216,7 @@ def test_empty_question(question, mock_services):
         ValueError,
         match="Question must not be empty"
     ):
+
         asyncio.run(
             conversation.conversational_answer(question)
         )
@@ -214,6 +230,7 @@ def test_long_question(mock_services):
         ValueError,
         match="Question is too long"
     ):
+
         asyncio.run(
             conversation.conversational_answer(
                 "x" * (
@@ -235,6 +252,7 @@ def test_invalid_session_id(session_id, mock_services):
         ValueError,
         match="Invalid session ID"
     ):
+
         asyncio.run(
             conversation.conversational_answer(
                 "Valid question",
@@ -265,6 +283,7 @@ def test_redis_read_failure(mock_services):
     )
 
     with pytest.raises(ConnectionError):
+
         asyncio.run(
             conversation.conversational_answer(
                 "Valid question"
@@ -283,6 +302,7 @@ def test_rewriting_failure(mock_services):
     )
 
     with pytest.raises(RuntimeError):
+
         asyncio.run(
             conversation.conversational_answer(
                 "Valid question"
@@ -300,6 +320,7 @@ def test_rag_failure(mock_services):
     )
 
     with pytest.raises(RuntimeError):
+
         asyncio.run(
             conversation.conversational_answer(
                 "Valid question"
@@ -316,6 +337,7 @@ def test_redis_write_failure(mock_services):
     )
 
     with pytest.raises(ConnectionError):
+
         asyncio.run(
             conversation.conversational_answer(
                 "Valid question"
@@ -324,6 +346,12 @@ def test_redis_write_failure(mock_services):
 
     mock_services["rag"].assert_awaited_once()
     mock_services["save"].assert_awaited_once()
+
+
+# ==========================================
+# Fallback retrieval tests
+# ==========================================
+
 
 def test_build_fallback_query():
 
@@ -434,3 +462,214 @@ def test_fallback_exceeds_character_limit():
 
     assert result is None
 
+
+# ==========================================
+# Booking and RAG integration tests
+# ==========================================
+
+
+def test_normal_question_uses_rag(mock_services):
+
+    session_id = str(uuid4())
+
+    result = asyncio.run(
+        conversation.conversational_answer(
+            "Who manages Project Aurora?",
+            session_id
+        )
+    )
+
+    assert result["mode"] == "rag"
+    assert result["booking_success"] is None
+    assert result["booking"] is None
+
+    mock_services["booking"].assert_awaited_once_with(
+        session_id=session_id,
+        message="Who manages Project Aurora?"
+    )
+
+    mock_services["rag"].assert_awaited_once()
+    mock_services["save"].assert_awaited_once()
+    mock_services["finalize"].assert_not_called()
+
+
+def test_booking_request_bypasses_rag(mock_services):
+
+    session_id = str(uuid4())
+
+    mock_services["booking"].return_value = {
+        "answer": "What is your full name?",
+        "booking_ready": False
+    }
+
+    result = asyncio.run(
+        conversation.conversational_answer(
+            "I want to book an interview",
+            session_id
+        )
+    )
+
+    assert result["mode"] == "booking"
+    assert result["answer"] == "What is your full name?"
+    assert result["sources"] == []
+    assert result["booking_success"] is None
+    assert result["booking"] is None
+
+    mock_services["history"].assert_not_called()
+    mock_services["rewriter"].assert_not_called()
+    mock_services["rag"].assert_not_called()
+    mock_services["save"].assert_not_called()
+    mock_services["finalize"].assert_not_called()
+
+
+def test_confirmed_booking_executes(mock_services):
+
+    session_id = str(uuid4())
+
+    booking_details = {
+        "candidate_name": "Alex Smith",
+        "email": "alex@example.com"
+    }
+
+    mock_services["booking"].return_value = {
+        "answer": "Booking details confirmed.",
+        "booking_ready": True,
+        "booking": booking_details
+    }
+
+    mock_services["finalize"].return_value = {
+        "answer": "Interview successfully booked.",
+        "booking_success": True,
+        "booking": {"id": 1}
+    }
+
+    result = asyncio.run(
+        conversation.conversational_answer(
+            "confirm",
+            session_id
+        )
+    )
+
+    assert result["mode"] == "booking"
+    assert result["booking_success"] is True
+    assert result["booking"]["id"] == 1
+    assert result["sources"] == []
+
+    mock_services["finalize"].assert_awaited_once_with(
+        session_id=session_id,
+        booking=booking_details
+    )
+
+    mock_services["rag"].assert_not_called()
+    mock_services["save"].assert_not_called()
+
+
+def test_booking_conflict_response(mock_services):
+
+    mock_services["booking"].return_value = {
+        "answer": "Booking details confirmed.",
+        "booking_ready": True,
+        "booking": {}
+    }
+
+    mock_services["finalize"].return_value = {
+        "answer": "Slot occupied. Try 11:30 AM.",
+        "booking_success": False,
+        "booking": None
+    }
+
+    result = asyncio.run(
+        conversation.conversational_answer("confirm")
+    )
+
+    assert result["mode"] == "booking"
+    assert result["booking_success"] is False
+    assert result["booking"] is None
+    assert "11:30 AM" in result["answer"]
+
+    mock_services["rag"].assert_not_called()
+    mock_services["save"].assert_not_called()
+
+
+def test_booking_execution_failure(mock_services):
+
+    mock_services["booking"].return_value = {
+        "booking_ready": True,
+        "booking": {}
+    }
+
+    mock_services["finalize"].side_effect = (
+        RuntimeError("Database unavailable")
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Database unavailable"
+    ):
+
+        asyncio.run(
+            conversation.conversational_answer(
+                "confirm"
+            )
+        )
+
+    mock_services["rag"].assert_not_called()
+    mock_services["save"].assert_not_called()
+
+
+def test_return_to_rag_after_booking(mock_services):
+
+    session_id = str(uuid4())
+
+    mock_services["booking"].side_effect = [
+        {
+            "booking_ready": True,
+            "booking": {}
+        },
+        None
+    ]
+
+    mock_services["finalize"].return_value = {
+        "answer": "Interview successfully booked.",
+        "booking_success": True,
+        "booking": {"id": 1}
+    }
+
+    async def run_conversation():
+
+        booking_result = (
+            await conversation.conversational_answer(
+                "confirm",
+                session_id
+            )
+        )
+
+        rag_result = (
+            await conversation.conversational_answer(
+                "Who manages Project Aurora?",
+                session_id
+            )
+        )
+
+        return booking_result, rag_result
+
+    booking_result, rag_result = asyncio.run(
+        run_conversation()
+    )
+
+    assert booking_result["mode"] == "booking"
+    assert booking_result["booking_success"] is True
+
+    assert rag_result["mode"] == "rag"
+    assert rag_result["booking_success"] is None
+
+    assert booking_result["session_id"] == session_id
+    assert rag_result["session_id"] == session_id
+
+    mock_services["rag"].assert_awaited_once()
+
+    mock_services["save"].assert_awaited_once_with(
+        session_id=session_id,
+        question="Who manages Project Aurora?",
+        answer="Alex Morgan. [Source 1]"
+    )

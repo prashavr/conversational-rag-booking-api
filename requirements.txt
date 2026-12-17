@@ -13,3 +13,5 @@ pytest
 httpx
 sentence-transformers
 numpy
+email-validator
+tzdata
