@@ -10,6 +10,8 @@ class Settings(BaseSettings):
 
     QDRANT_URL: str = "http://localhost:6333"
     REDIS_URL: str = "redis://localhost:6379"
+    REDIS_SESSION_TTL: int = 86400
+    REDIS_MAX_HISTORY: int = 20
 
     DATABASE_URL: str = "sqlite:///./interviews.db"
     

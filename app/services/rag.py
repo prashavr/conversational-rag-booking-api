@@ -21,6 +21,7 @@ RELATIVE_RELEVANCE_RATIO = 0.70
 
 
 def validate_question(question: str) -> None:
+
     model = get_embedding_model()
 
     tokens = model.tokenizer.encode(
@@ -35,26 +36,22 @@ def validate_question(question: str) -> None:
         )
 
 
-async def answer_question(question: str) -> dict:
+async def retrieve_context(
+    query: str
+) -> tuple[list[str], list[dict]]:
 
-    question = question.strip()
+    await asyncio.to_thread(
+        validate_question,
+        query
+    )
 
-    if not question:
-        raise ValueError("Question must not be empty.")
-
-    if len(question) > MAX_QUESTION_CHARS:
-        raise ValueError("Question is too long.")
-
-    await asyncio.to_thread(validate_question, question)
-
-    embeddings = await generate_embeddings([question])
+    embeddings = await generate_embeddings([query])
 
     results = await search_chunks(
         embeddings[0],
         limit=TOP_K
     )
 
-    # Calculate the dynamic relevance threshold
     best_score = max(
         (result["score"] for result in results),
         default=0.0
@@ -67,15 +64,16 @@ async def answer_question(question: str) -> dict:
 
     context_chunks = []
     sources = []
+
     remaining = MAX_CONTEXT_CHARS
 
     for result in results:
 
-        # Exclude low-relevance search results
         if result["score"] < effective_threshold:
             continue
 
         payload = result.get("payload") or {}
+
         text = payload.get("text", "").strip()
 
         if not text:
@@ -101,21 +99,65 @@ async def answer_question(question: str) -> dict:
 
         remaining -= len(section)
 
-    # Return a fallback answer when no relevant context exists
+    return context_chunks, sources
+
+
+async def answer_question(
+    question: str,
+    fallback_query: str | None = None
+) -> dict:
+
+    question = question.strip()
+
+    if not question:
+        raise ValueError("Question must not be empty.")
+
+    if len(question) > MAX_QUESTION_CHARS:
+        raise ValueError("Question is too long.")
+
+    # Primary retrieval
+    context_chunks, sources = await retrieve_context(
+        question
+    )
+
+    # Fallback retrieval
+    if not context_chunks and fallback_query:
+
+        fallback_query = fallback_query.strip()
+
+        if (
+            fallback_query
+            and fallback_query != question
+            and len(fallback_query) <= MAX_QUESTION_CHARS
+        ):
+
+            try:
+                context_chunks, sources = (
+                    await retrieve_context(fallback_query)
+                )
+
+            except ValueError as exc:
+
+                if str(exc) != (
+                    "Question exceeds the embedding token limit."
+                ):
+                    raise
+
+    # Return a safe answer when retrieval fails
     if not context_chunks:
+
         return {
             "question": question,
             "answer": NO_CONTEXT_ANSWER,
             "sources": []
         }
 
-    # Construct the grounded RAG prompt
+    # Answer the latest question, not the fallback query
     prompt = build_rag_prompt(
         question=question,
         context_chunks=context_chunks
     )
 
-    # Generate the answer using Ollama
     answer = await generate_answer(prompt)
 
     return {

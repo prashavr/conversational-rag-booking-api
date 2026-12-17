@@ -294,3 +294,158 @@ def test_relative_threshold_boundary(mock_services):
 
     assert len(result["sources"]) == 2
     assert result["sources"][1]["score"] == 0.70
+
+def test_successful_fallback_retrieval(mock_services):
+
+    mock_services["search"].side_effect = [
+        [],
+        [
+            create_result(
+                "The development team consists of seven engineers.",
+                score=0.85
+            )
+        ]
+    ]
+
+    mock_services["llm"].return_value = (
+        "Seven engineers. [Source 1]"
+    )
+
+    result = asyncio.run(
+        rag.answer_question(
+            "How many engineers are on Alex Morgan's team?",
+            fallback_query=(
+                "Who manages Project Aurora? "
+                "How many engineers are on Alex Morgan's team?"
+            )
+        )
+    )
+
+    assert result["answer"] == "Seven engineers. [Source 1]"
+    assert len(result["sources"]) == 1
+    assert mock_services["search"].await_count == 2
+    assert mock_services["embeddings"].await_count == 2
+    assert mock_services["llm"].await_count == 1
+
+
+def test_fallback_not_used_when_primary_succeeds(
+    mock_services
+):
+
+    result = asyncio.run(
+        rag.answer_question(
+            "What is FastAPI?",
+            fallback_query="Previous question What is FastAPI?"
+        )
+    )
+
+    assert len(result["sources"]) == 1
+    assert mock_services["search"].await_count == 1
+    assert mock_services["embeddings"].await_count == 1
+
+
+def test_both_retrieval_attempts_fail(mock_services):
+
+    mock_services["search"].side_effect = [[], []]
+
+    result = asyncio.run(
+        rag.answer_question(
+            "Who manages it?",
+            fallback_query="Project Aurora Who manages it?"
+        )
+    )
+
+    assert result["answer"] == rag.NO_CONTEXT_ANSWER
+    assert result["sources"] == []
+    assert mock_services["search"].await_count == 2
+
+    mock_services["llm"].assert_not_called()
+
+
+def test_fallback_preserves_answer_question(mock_services):
+
+    mock_services["search"].side_effect = [
+        [],
+        [
+            create_result(
+                "The team consists of seven engineers."
+            )
+        ]
+    ]
+
+    question = "How many engineers are on Alex Morgan's team?"
+
+    fallback = (
+        "Who manages Project Aurora? " + question
+    )
+
+    result = asyncio.run(
+        rag.answer_question(
+            question,
+            fallback_query=fallback
+        )
+    )
+
+    prompt = mock_services["llm"].call_args.args[0]
+
+    assert question in prompt
+    assert fallback not in prompt
+    assert result["question"] == question
+
+
+def test_oversized_fallback_is_skipped(mock_services):
+
+    mock_services["search"].return_value = []
+
+    result = asyncio.run(
+        rag.answer_question(
+            "Who manages it?",
+            fallback_query="x" * (
+                rag.MAX_QUESTION_CHARS + 1
+            )
+        )
+    )
+
+    assert result["sources"] == []
+    assert result["answer"] == rag.NO_CONTEXT_ANSWER
+    assert mock_services["search"].await_count == 1
+
+
+def test_identical_fallback_is_skipped(mock_services):
+
+    mock_services["search"].return_value = []
+
+    result = asyncio.run(
+        rag.answer_question(
+            "What is FastAPI?",
+            fallback_query="What is FastAPI?"
+        )
+    )
+
+    assert result["sources"] == []
+    assert mock_services["search"].await_count == 1
+
+
+def test_fallback_embedding_token_limit(mock_services):
+
+    mock_services["search"].return_value = []
+
+    mock_services["validation"].side_effect = [
+        None,
+        ValueError(
+            "Question exceeds the embedding token limit."
+        )
+    ]
+
+    result = asyncio.run(
+        rag.answer_question(
+            "Who manages it?",
+            fallback_query="Project Aurora Who manages it?"
+        )
+    )
+
+    assert result["answer"] == rag.NO_CONTEXT_ANSWER
+    assert result["sources"] == []
+    assert mock_services["search"].await_count == 1
+
+    mock_services["llm"].assert_not_called()
